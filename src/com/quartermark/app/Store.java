@@ -117,12 +117,12 @@ final class Store {
         return marks(context, slotEnd, slotEnd).getOrDefault(slotEnd, EMPTY);
     }
 
-    static int cycle(Context context, long slotEnd) {
+    static int cycle(Context context, long slotEnd, RecordLabels labels) {
         SQLiteDatabase db = database(context).getWritableDatabase();
         db.beginTransaction();
         try {
             int previous = rating(context, slotEnd);
-            int next = (previous + 1) % 3;
+            int next = labels.nextAfter(previous);
             if (next == EMPTY) {
                 db.delete("marks", "slot_end = ?", new String[]{Long.toString(slotEnd)});
             } else {

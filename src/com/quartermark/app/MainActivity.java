@@ -25,6 +25,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -33,6 +36,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -57,10 +61,10 @@ public final class MainActivity extends Activity {
     private static final int TIMELINE_BAND_DP = 44;
     private static final int[] PAGE_NAMES = {R.string.home, R.string.stats, R.string.settings};
     private static final int[] PAGE_ICONS = {Ui.HOME, Ui.STATS, Ui.SETTINGS};
-    private static final int[] RATINGS = {R.string.empty, R.string.good, R.string.bad};
-
     private Store store;
     private Ui ui;
+    private RecordLabels recordLabels;
+    private LabelDialogs labelDialogs;
     private Locale locale;
     private int page;
     private LocalDate selected;
@@ -114,6 +118,8 @@ public final class MainActivity extends Activity {
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(saved);
         ui = new Ui(this, dark);
+        recordLabels = new RecordLabels(store.prefs);
+        labelDialogs = new LabelDialogs(this, ui, store, recordLabels, this::labelsChanged);
         locale = getResources().getConfiguration().getLocales().get(0);
         lastZone = ZoneId.systemDefault();
         lastToday = LocalDate.now(lastZone);
@@ -234,6 +240,16 @@ public final class MainActivity extends Activity {
         if (gridScroll != null) savedScroll = gridScroll.getScrollY();
     }
 
+    @Override protected void onDestroy() {
+        if (labelDialogs != null) labelDialogs.dismiss();
+        super.onDestroy();
+    }
+
+    private void labelsChanged() {
+        rememberScroll();
+        renderPage();
+    }
+
     private void changePage(int next) {
         if (page == next) return;
         rememberScroll();
@@ -342,11 +358,7 @@ public final class MainActivity extends Activity {
         panel.topMargin = ui.dp(7);
         top.addView(statusButton, panel);
 
-        LinearLayout legend = ui.row();
-        addLegendItem(legend, R.string.good, ui.goodSolid, false);
-        addLegendItem(legend, R.string.bad, ui.badSolid, false);
-        addLegendItem(legend, R.string.empty, ui.empty, true);
-        top.addView(legend, ui.params(Ui.WRAP, 29));
+        top.addView(labelBar(), ui.params(Ui.FILL, 42));
 
         gridScroll = new ScrollView(this);
         gridScroll.setClipToPadding(false);
@@ -365,13 +377,36 @@ public final class MainActivity extends Activity {
         return button;
     }
 
-    private void addLegendItem(LinearLayout legend, int label, int color, boolean outline) {
-        View dot = swatch(color, outline);
-        LinearLayout.LayoutParams dotParams = ui.params(7, 7);
-        if (legend.getChildCount() > 0) dotParams.setMarginStart(ui.dp(7));
-        dotParams.setMarginEnd(ui.dp(4));
-        legend.addView(dot, dotParams);
-        legend.addView(ui.single(getString(label), 10, ui.muted, false), ui.params(Ui.WRAP, Ui.WRAP));
+    private View labelBar() {
+        LinearLayout bar = ui.row();
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        bar.addView(scroller, ui.weight(38, 1));
+        LinearLayout chips = ui.row();
+        scroller.addView(chips, new FrameLayout.LayoutParams(Ui.WRAP, Ui.FILL));
+        for (RecordLabels.Label label : recordLabels.all()) {
+            addLabelChip(chips, label.id, label.title(this), ui.labelFill(label.palette), ui.labelInk);
+        }
+        addLabelChip(chips, Store.EMPTY, getString(R.string.empty), ui.empty, ui.muted);
+        TextView add = ui.single("+", 22, ui.activeInk, false);
+        add.setGravity(Gravity.CENTER);
+        add.setBackground(ui.ripple(ui.homePaper, 8, ui.homeRail));
+        clickable(add, getString(R.string.add_label), () -> labelDialogs.edit(null, false));
+        LinearLayout.LayoutParams button = ui.params(33, 34);
+        button.setMarginStart(ui.dp(5));
+        bar.addView(add, button);
+        return bar;
+    }
+
+    private void addLabelChip(LinearLayout chips, int id, String name, int fill, int ink) {
+        TextView chip = ui.single(name, 11, ink, true);
+        ui.padding(chip, 8, 0, 8, 0);
+        chip.setBackground(ui.ripple(fill, 7));
+        clickable(chip, getString(R.string.manage_label, name), () -> labelDialogs.manage(id));
+        LinearLayout.LayoutParams spacing = ui.params(Ui.WRAP, 31);
+        spacing.setMarginEnd(ui.dp(5));
+        chips.addView(chip, spacing);
     }
 
     private View swatch(int color, boolean outline) {
@@ -502,12 +537,18 @@ public final class MainActivity extends Activity {
     private final class TimelineGrid extends LinearLayout {
         final List<List<Cell>> bands = new ArrayList<>();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path green = new Path();
+        private final TextPaint captionsPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Map<RecordLabels.Label, Path> joins = new LinkedHashMap<>();
+        private final List<TileTitle> captions = new ArrayList<>();
         private View currentHour;
 
         TimelineGrid() {
             super(MainActivity.this);
             setOrientation(VERTICAL);
+            captionsPaint.setTextAlign(Paint.Align.CENTER);
+            captionsPaint.setColor(ui.labelInk);
+            captionsPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            captionsPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11, getResources().getDisplayMetrics()));
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -518,14 +559,18 @@ public final class MainActivity extends Activity {
                     offsetDescendantRectToMyCoords(cell.view, cell.bounds);
                 }
             }
-            rebuildGreen();
+            rebuildMarks();
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
             drawRail(canvas);
-            paint.setColor(ui.good);
-            canvas.drawPath(green, paint);
+            for (Map.Entry<RecordLabels.Label, Path> shape : joins.entrySet()) {
+                paint.setColor(ui.labelFill(shape.getKey().palette));
+                canvas.drawPath(shape.getValue(), paint);
+            }
             super.dispatchDraw(canvas);
+            float baseline = (captionsPaint.ascent() + captionsPaint.descent()) / 2f;
+            for (TileTitle title : captions) canvas.drawText(title.text, title.x, title.y - baseline, captionsPaint);
         }
 
         void setCurrentHour(View hour) {
@@ -550,50 +595,82 @@ public final class MainActivity extends Activity {
             }
         }
 
-        void rebuildGreen() {
-            List<Rect> connected = new ArrayList<>();
+        void rebuildMarks() {
+            Map<RecordLabels.Label, List<Rect>> connected = new LinkedHashMap<>();
+            captions.clear();
             for (int row = 0; row < bands.size(); row++) {
                 List<Cell> band = bands.get(row);
                 for (int col = 0; col < band.size(); col++) {
                     Cell cell = band.get(col);
-                    if (cell.mark != Store.GOOD || cell.bounds.isEmpty()) continue;
+                    RecordLabels.Label label = recordLabels.find(cell.mark);
+                    if (label == null || cell.bounds.isEmpty()) continue;
                     Rect here = cell.bounds;
-                    connected.add(here);
-                    Rect next = markedAt(row, col + 1);
-                    Rect below = alignedBelow(row + 1, col, here);
-                    if (below != null) connected.add(new Rect(here.left, here.bottom, here.right, below.top));
+                    if (!label.joins()) {
+                        addTitle(label, here, here);
+                        continue;
+                    }
+                    if (markedAt(row, col - 1, label.id) == null) {
+                        int last = col;
+                        while (markedAt(row, last + 1, label.id) != null) last++;
+                        addTitle(label, here, band.get(last).bounds);
+                    }
+                    List<Rect> region = connected.computeIfAbsent(label, key -> new ArrayList<>());
+                    region.add(here);
+                    Rect next = markedAt(row, col + 1, label.id);
+                    Rect below = alignedBelow(row + 1, col, label.id, here);
+                    if (below != null) region.add(new Rect(here.left, here.bottom, here.right, below.top));
                     if (next == null) continue;
                     int gapLeft = Math.min(here.right, next.right);
                     int gapRight = Math.max(here.left, next.left);
-                    connected.add(new Rect(gapLeft, here.top, gapRight, here.bottom));
-                    if (below != null && alignedBelow(row + 1, col + 1, next) != null) {
-                        connected.add(new Rect(gapLeft, here.bottom, gapRight, below.top));
+                    region.add(new Rect(gapLeft, here.top, gapRight, here.bottom));
+                    if (below != null && alignedBelow(row + 1, col + 1, label.id, next) != null) {
+                        region.add(new Rect(gapLeft, here.bottom, gapRight, below.top));
                     }
                 }
             }
-            RoundedOutline.trace(green, connected, ui.dp(9), ui.dp(15));
+            joins.clear();
+            for (Map.Entry<RecordLabels.Label, List<Rect>> group : connected.entrySet()) {
+                Path outline = new Path();
+                RoundedOutline.trace(outline, group.getValue(), ui.dp(9), ui.dp(15));
+                joins.put(group.getKey(), outline);
+            }
             invalidate();
         }
 
-        private Rect markedAt(int row, int col) {
+        private void addTitle(RecordLabels.Label label, Rect first, Rect last) {
+            int left = Math.min(first.left, last.left);
+            int right = Math.max(first.right, last.right);
+            String text = TextUtils.ellipsize(label.title(MainActivity.this), captionsPaint,
+                    Math.max(0, right - left - ui.dp(8)), TextUtils.TruncateAt.END).toString();
+            captions.add(new TileTitle(text, (left + right) / 2f, first.exactCenterY()));
+        }
+
+        private Rect markedAt(int row, int col, int id) {
             if (row < 0 || row >= bands.size()) return null;
             List<Cell> band = bands.get(row);
-            if (col < 0 || col >= band.size() || band.get(col).mark != Store.GOOD) return null;
+            if (col < 0 || col >= band.size() || band.get(col).mark != id || band.get(col).bounds.isEmpty()) return null;
             return band.get(col).bounds;
         }
 
-        private Rect alignedBelow(int row, int col, Rect here) {
-            Rect other = markedAt(row, col);
+        private Rect alignedBelow(int row, int col, int id, Rect here) {
+            Rect other = markedAt(row, col, id);
             return other != null && other.left == here.left && other.right == here.right ? other : null;
         }
     }
 
+    private static final class TileTitle {
+        final String text;
+        final float x, y;
+
+        TileTitle(String text, float x, float y) { this.text = text; this.x = x; this.y = y; }
+    }
+
     private void cycleCell(Cell cell) {
         if (System.currentTimeMillis() < cell.slot.end) return;
-        boolean wasGreen = cell.mark == Store.GOOD;
-        cell.mark = Store.cycle(this, cell.slot.end);
-        if (wasGreen || cell.mark == Store.GOOD) timeline.rebuildGreen();
-        int pattern = cell.mark == Store.GOOD ? Haptics.GOOD : cell.mark == Store.BAD ? Haptics.BAD : Haptics.CLEAR;
+        cell.mark = Store.cycle(this, cell.slot.end, recordLabels);
+        timeline.rebuildMarks();
+        int pattern = cell.mark == Store.EMPTY ? Haptics.CLEAR : cell.mark == Store.BAD ? Haptics.BAD
+                : cell.mark == Store.GOOD ? Haptics.GOOD : Haptics.CHANGE;
         Haptics.play(this, store, cell.view, pattern);
         if (cell.mark != Store.EMPTY) Reminder.marked(this, cell.slot.end);
         refreshLive();
@@ -616,16 +693,19 @@ public final class MainActivity extends Activity {
                 cell.hourText.setTextColor(ui.activeInk);
                 currentHour = cell.hourRow;
             }
-            int fill = cell.mark == Store.GOOD ? Color.TRANSPARENT : cell.mark == Store.BAD ? ui.bad : (completed || current) ? ui.empty : ui.homeFuture;
+            RecordLabels.Label label = recordLabels.find(cell.mark);
+            int fill = label == null ? (completed || current ? ui.empty : ui.homeFuture)
+                    : label.joins() ? Color.TRANSPARENT : ui.labelFill(label.palette);
             int stroke = highlight ? ui.accent : Color.TRANSPARENT;
             cell.view.setBackground(completed ? ui.ripple(fill, 9, stroke) : ui.shape(fill, 9, stroke));
             cell.view.setClickable(completed);
             cell.view.setFocusable(completed);
             cell.view.setEnabled(completed);
             cell.dot.setVisibility(highlight ? View.VISIBLE : View.INVISIBLE);
-            int description = awaiting ? R.string.pending_slot : completed ? RATINGS[cell.mark] : current ? R.string.in_progress : R.string.future;
+            String description = completed && label != null ? label.title(this)
+                    : getString(awaiting ? R.string.pending_slot : completed ? R.string.empty : current ? R.string.in_progress : R.string.future);
             cell.view.setContentDescription(getString(R.string.slot_description, SlotPlan.clock(cell.slot.start),
-                    SlotPlan.clock(cell.slot.end), getString(description)));
+                    SlotPlan.clock(cell.slot.end), description));
         }
         timeline.setCurrentHour(currentHour);
     }
@@ -733,17 +813,19 @@ public final class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         LocalDate today = LocalDate.now();
         List<SlotPlan.Slot> slots = new SlotPlan(store).forDay(selected);
-        int[] counts = new int[3];
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        int total = 0;
         if (!slots.isEmpty()) {
             Map<Long, Integer> marks = Store.marks(this, slots.get(0).end, slots.get(slots.size() - 1).end);
             for (SlotPlan.Slot slot : slots) {
-                if (slot.end <= now) counts[marks.getOrDefault(slot.end, Store.EMPTY)]++;
+                if (slot.end > now) continue;
+                int id = marks.getOrDefault(slot.end, Store.EMPTY);
+                counts.put(id, counts.getOrDefault(id, 0) + 1);
+                total++;
             }
         }
-        int marked = counts[Store.GOOD] + counts[Store.BAD];
-        int total = marked + counts[Store.EMPTY];
-        int goodPercent = marked == 0 ? 0 : Math.round(100f * counts[Store.GOOD] / marked);
-        int badPercent = marked == 0 ? 0 : 100 - goodPercent;
+        int unmarked = counts.getOrDefault(Store.EMPTY, 0);
+        int marked = total - unmarked;
         LinearLayout summary = ui.column();
         summary.setBackground(ui.shape(ui.future, 14, ui.line));
         ui.padding(summary, 16, 16, 16, 18);
@@ -767,17 +849,28 @@ public final class MainActivity extends Activity {
         summary.addView(ui.space(13));
         LinearLayout ratio = ui.row();
         ratio.setBackground(ui.shape(ui.tray, 4));
-        if (marked > 0) {
-            ratio.setContentDescription(getString(R.string.ratio_description, goodPercent, badPercent));
-            if (counts[Store.GOOD] > 0) addSegment(ratio, counts[Store.GOOD], ui.goodSolid, false);
-            if (counts[Store.BAD] > 0) addSegment(ratio, counts[Store.BAD], ui.badSolid, counts[Store.GOOD] > 0);
-        }
         summary.addView(ratio, ui.params(Ui.FILL, 9));
         statsContent.addView(summary, ui.params(Ui.FILL, Ui.WRAP));
         statsContent.addView(ui.space(12));
-        addStatRow(R.string.good, counts[Store.GOOD], marked == 0 ? "—" : goodPercent + "%", ui.goodSolid, false);
-        addStatRow(R.string.bad, counts[Store.BAD], marked == 0 ? "—" : badPercent + "%", ui.badSolid, false);
-        addStatRow(R.string.empty, counts[Store.EMPTY], "—", ui.tray, true);
+        List<String> ratioLabels = new ArrayList<>();
+        int cumulative = 0;
+        int lastPercent = 0;
+        for (RecordLabels.Label label : recordLabels.all()) {
+            int count = counts.getOrDefault(label.id, 0);
+            cumulative += count;
+            int percent = marked == 0 ? 0 : Math.round(100f * cumulative / marked);
+            String share = marked == 0 ? "—" : (percent - lastPercent) + "%";
+            lastPercent = percent;
+            int swatch = ui.labelSwatch(label.palette);
+            String name = label.title(this);
+            addStatRow(name, count, share, swatch, false);
+            if (count > 0) {
+                addSegment(ratio, count, swatch, !ratioLabels.isEmpty());
+                ratioLabels.add(name + " " + share);
+            }
+        }
+        if (!ratioLabels.isEmpty()) ratio.setContentDescription(TextUtils.join(" · ", ratioLabels));
+        addStatRow(getString(R.string.empty), unmarked, "—", ui.tray, true);
         TextView note = ui.text(getString(R.string.stats_note), 11, ui.muted, false);
         ui.padding(note, 5, 12, 5, 0);
         statsContent.addView(note, ui.params(Ui.FILL, Ui.WRAP));
@@ -792,11 +885,11 @@ public final class MainActivity extends Activity {
         ratio.addView(segment, params);
     }
 
-    private void addStatRow(int label, int count, String share, int color, boolean outline) {
+    private void addStatRow(String label, int count, String share, int color, boolean outline) {
         LinearLayout row = ui.row();
         ui.padding(row, 5, 0, 5, 0);
         row.addView(swatch(color, outline), ui.params(8, 8));
-        TextView name = ui.single(getString(label), 14, ui.ink, false);
+        TextView name = ui.single(label, 14, ui.ink, false);
         LinearLayout.LayoutParams leading = ui.weight(Ui.WRAP, 1);
         leading.setMarginStart(ui.dp(8));
         row.addView(name, leading);
@@ -812,6 +905,10 @@ public final class MainActivity extends Activity {
         LinearLayout list = addScrollContent(20);
         list.addView(ui.text(getString(R.string.settings), 25, ui.ink, true), ui.params(Ui.FILL, Ui.WRAP));
         list.addView(ui.space(16));
+        settingsHeading(list, R.string.record_settings);
+        valueRow(list, R.string.record_labels, getString(R.string.label_count, recordLabels.all().size()), () -> labelDialogs.manage(-1));
+        valueRow(list, R.string.period, getString(R.string.minute_value, store.currentPeriod()), this::choosePeriod);
+        list.addView(ui.space(16));
         settingsHeading(list, R.string.reminders);
         switchRow(list, R.string.master, store.enabled(), enabled -> {
             confirmSetting();
@@ -823,7 +920,6 @@ public final class MainActivity extends Activity {
         if (store.enabled() && permissionLabel() != 0) {
             valueRow(list, permissionLabel(), "", this::requestMissingPermission);
         }
-        valueRow(list, R.string.period, getString(R.string.minute_value, store.currentPeriod()), this::choosePeriod);
         valueRow(list, R.string.retry, formatDuration(store.retrySeconds()), this::chooseRepeat);
         switchRow(list, R.string.timed, store.timed(), enabled -> {
             confirmSetting();
@@ -959,7 +1055,7 @@ public final class MainActivity extends Activity {
         widget.setHapticFeedbackEnabled(false);
         int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
         widget.setThumbTintList(new ColorStateList(states, new int[]{ui.paper, ui.paper}));
-        widget.setTrackTintList(new ColorStateList(states, new int[]{ui.goodSolid, ui.muted}));
+        widget.setTrackTintList(new ColorStateList(states, new int[]{ui.labelSwatch(RecordLabels.GREEN), ui.muted}));
         widget.setContentDescription(getString(label));
         widget.setOnCheckedChangeListener((button, checked) -> toggle.change(checked));
         row.addView(widget, ui.params(Ui.WRAP, Ui.WRAP));

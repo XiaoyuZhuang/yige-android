@@ -19,13 +19,15 @@ import android.widget.TextView;
 final class Ui {
     static final int FILL = -1;
     static final int WRAP = -2;
-    static final int LEFT = 1, RIGHT = 2, DOWN = 3, CLOCK = 4, HOME = 5, STATS = 6, SETTINGS = 7;
+    static final int LEFT = 1, RIGHT = 2, DOWN = 3, CLOCK = 4, HOME = 5, STATS = 6, SETTINGS = 7, CLOSE = 8, GRIP = 9;
 
     final Context context;
     final boolean dark;
     final int paper, ink, muted, line, tray, empty, future;
-    final int good, goodSolid, bad, badSolid, active, activeInk, accent;
+    final int active, activeInk, accent;
     final int homePaper, homePanel, homeFuture, homeRail;
+    final int labelSheet, labelField, labelInk, primary, primaryInk;
+    private final int[] labelFills, labelSwatches;
 
     Ui(Context context, boolean dark) {
         this.context = context;
@@ -37,10 +39,6 @@ final class Ui {
         tray = color("#EEF0E9", "#2B342D");
         empty = color("#E7EEE5", "#28362D");
         future = color("#F6F7F2", "#262C26");
-        good = color("#A9CFB3", "#416E55");
-        goodSolid = color("#527F62", "#83B391");
-        bad = color("#EAD5CD", "#533C38");
-        badSolid = color("#BE7468", "#D48C80");
         active = color("#E7EEE5", "#304438");
         activeInk = color("#315E46", "#C6E7CE");
         accent = color("#547964", "#9BC6A6");
@@ -48,7 +46,21 @@ final class Ui {
         homePanel = color("#DFEDE1", "#25382D");
         homeFuture = color("#EDF3EB", "#212B25");
         homeRail = color("#D3E1D4", "#33443A");
+        labelSheet = color("#FAFCF8", "#222E25");
+        labelField = color("#F3F7F2", "#1C281F");
+        labelInk = color("#202B25", "#F6F7F2");
+        primary = color("#487758", "#B2D4BC");
+        primaryInk = color("#FFFFFF", "#172C20");
+        labelFills = new int[]{color("#9CB79E", "#4E755F"), color("#A9CFB3", "#416E55"),
+                color("#E1CCA5", "#725E3C"), color("#EAD5CD", "#533C38"), color("#D79A9B", "#794948"),
+                color("#ABD0DF", "#426779"), color("#CCB8DC", "#685777"), color("#C5CED0", "#546267")};
+        labelSwatches = new int[]{color("#6D8F72", "#A6C7A9"), color("#527F62", "#83B391"),
+                color("#9A7744", "#D2B078"), color("#BE7468", "#D48C80"), color("#A15E63", "#D88C92"),
+                color("#59849B", "#90B9CB"), color("#82679B", "#BCABD0"), color("#697A80", "#A1B2B6")};
     }
+
+    int labelFill(int palette) { return labelFills[palette]; }
+    int labelSwatch(int palette) { return labelSwatches[palette]; }
 
     private int color(String light, String night) { return Color.parseColor(dark ? night : light); }
 
@@ -177,6 +189,18 @@ final class Ui {
                     dial(canvas, 6, 12);
                     dial(canvas, 12, 16);
                     dial(canvas, 18, 9);
+                    break;
+                case CLOSE:
+                    canvas.drawLine(6, 6, 18, 18, paint);
+                    canvas.drawLine(18, 6, 6, 18, paint);
+                    break;
+                case GRIP:
+                    paint.setStyle(Paint.Style.FILL);
+                    for (int y = 6; y <= 18; y += 6) {
+                        canvas.drawCircle(9, y, 1.35f, paint);
+                        canvas.drawCircle(15, y, 1.35f, paint);
+                    }
+                    paint.setStyle(Paint.Style.STROKE);
                     break;
             }
             canvas.restore();
