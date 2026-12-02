@@ -8,12 +8,12 @@
 
 ## 功能
 
-- **一格一段时间**。默认每 15 分钟一格。已结束的格子第一次点是绿色「好」，第二次点是红色「坏」，第三次清空。顶部可以前后翻日、按日期跳转和回到今天。
+- **一格一段时间**。默认每 15 分钟一格。已结束的格子第一次点是绿色「好」，第二次点是红色「坏」，第三次清空。相邻绿格横向和纵向连成一片，仍可逐格标记。
 - **按钟表刻度提醒**。例如 10:35 开启 15 分钟提醒，下一次是 10:45。记录间隔可选 5、10、15、20、30 或 60 分钟。
 - **漏标后追提醒**。默认每 1 分钟再提醒，间隔可按秒调整。标记待记录的格子后，当轮追提醒停止。通知栏显示距下一次提醒的实时倒计时。
 - **提醒时段**。总开关开启后默认全天提醒。打开定时提醒可设置每天的开始和结束时间，预设为 08:00 至次日 00:00。
 - **震动反馈**。翻日、切换标签、确认设置和标记格子都有反馈。绿色、红色和清空采用不同的触感，追提醒也有独立的震动节奏。可以在设置里统一关闭。
-- **今日统计与显示**。统计今天已结束的时间格，显示好、坏和未记录的数量，好坏比例以已记录格数为分母。支持中文、英文、日间、夜间和跟随系统。
+- **按日统计与显示**。首页和统计页都可前后翻日、按日期跳转或回到今天。统计页显示所选日期已结束的时间格，好坏比例以已记录格数为分母。支持中文、英文、日间、夜间和跟随系统。
 
 ## 安装和更新
 
@@ -53,6 +53,6 @@ APK 输出到 `build/`。脚本会在项目目录生成本地 `.local-signing.p1
 [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath '.local-signing.p12').Path)) | Set-Clipboard
 ```
 
-首次发布可以打开 [Release APK 工作流](https://github.com/XiaoyuZhuang/yige-android/actions/workflows/release.yml)，在 `main` 分支点 **Run workflow**。工作流读取 `version.properties`，用原签名编译 APK，并创建对应版本的 Release。以后更新 `versionName` 和递增的 `versionCode`，推送与新版一致的 `vX.Y.Z` 标签也会触发发布。
+发布新版时更新 `version.properties` 中的 `versionName`，并递增 `versionCode`。把版本文件提交到 `main` 时，[Release APK 工作流](https://github.com/XiaoyuZhuang/yige-android/actions/workflows/release.yml) 会用原签名编译 APK、创建版本标签并发布 Release。也可以在工作流页面选 `main` 手动运行，或推送与版本文件一致的 `vX.Y.Z` 标签触发发布。
 
 工作流会校验 APK 的签名证书与上一版一致。签名文件和密码存放在 Secrets，发布使用该次运行自带的 `GITHUB_TOKEN`。

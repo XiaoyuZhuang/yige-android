@@ -22,7 +22,7 @@
     <string name="exact_permission">Allow exact alarms</string>
     <string name="channel_permission">Enable reminder channel</string>
     <string name="no_alarm">No slot in this schedule</string>
-    <string name="stats_date">Today · %1$s %2$s</string>
+    <string name="full_day">Full day</string>
     <string name="recorded">Marked</string>
     <string name="as_of">As of %1$s</string>
     <string name="total_slots">/ %1$d slots</string>

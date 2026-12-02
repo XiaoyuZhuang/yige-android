@@ -2,8 +2,12 @@ name: Release APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+    paths:
+      - version.properties
   workflow_dispatch:
 
 permissions:
@@ -31,7 +35,7 @@ jobs:
           $version = Get-Content -Raw -LiteralPath version.properties | ConvertFrom-StringData
           if ($version.versionName -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid versionName in version.properties.' }
           $tag = 'v' + $version.versionName
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne $tag) {
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) {
               throw "Tag $env:GITHUB_REF_NAME does not match the configured version $tag."
           }
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
@@ -82,6 +86,6 @@ jobs:
           $arguments = @('release', 'create', $env:YIGE_TAG, $env:YIGE_APK,
               '--repo', $env:GITHUB_REPOSITORY, '--target', $env:YIGE_COMMIT,
               '--title', "一格 $env:YIGE_TAG", '--generate-notes', '--latest')
-          if ($env:GITHUB_EVENT_NAME -eq 'push') { $arguments += '--verify-tag' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $arguments += '--verify-tag' }
           gh @arguments
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed.' }

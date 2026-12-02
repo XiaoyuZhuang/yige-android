@@ -22,7 +22,7 @@
     <string name="exact_permission">允许准点提醒</string>
     <string name="channel_permission">开启提醒通知</string>
     <string name="no_alarm">此时段内没有提醒点</string>
-    <string name="stats_date">今天 · %1$s %2$s</string>
+    <string name="full_day">全天</string>
     <string name="recorded">已记录</string>
     <string name="as_of">截至 %1$s</string>
     <string name="total_slots">/ %1$d 格</string>

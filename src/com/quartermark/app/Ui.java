@@ -23,8 +23,8 @@ final class Ui {
 
     final Context context;
     final boolean dark;
-    final int paper, ink, muted, line, tray, empty, future, futureText;
-    final int good, goodInk, goodSolid, bad, badInk, badSolid, active, activeInk, accent;
+    final int paper, ink, muted, line, tray, empty, future;
+    final int good, goodSolid, bad, badSolid, active, activeInk, accent;
 
     Ui(Context context, boolean dark) {
         this.context = context;
@@ -36,12 +36,9 @@ final class Ui {
         tray = color("#EEF0E9", "#2B342D");
         empty = color("#F1F2ED", "#2C332E");
         future = color("#F6F7F2", "#262C26");
-        futureText = color("#767E74", "#98A297");
         good = color("#DCEBDD", "#2B4937");
-        goodInk = color("#244D39", "#C4E4CB");
         goodSolid = color("#527F62", "#83B391");
         bad = color("#F2E2DF", "#523733");
-        badInk = color("#863D36", "#F4C4BB");
         badSolid = color("#BE7468", "#D48C80");
         active = color("#E7EEE5", "#304438");
         activeInk = color("#315E46", "#C6E7CE");

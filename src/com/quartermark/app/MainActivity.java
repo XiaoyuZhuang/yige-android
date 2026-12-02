@@ -12,7 +12,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -68,6 +73,7 @@ public final class MainActivity extends Activity {
     private FrameLayout content;
     private LinearLayout tabs;
     private ScrollView gridScroll;
+    private TimelineGrid timeline;
     private ScrollView statsScroll;
     private LinearLayout statsContent;
     private LinearLayout statusButton;
@@ -229,6 +235,7 @@ public final class MainActivity extends Activity {
     private void renderPage() {
         content.removeAllViews();
         gridScroll = null;
+        timeline = null;
         statsScroll = null;
         statsContent = null;
         cells.clear();
@@ -270,15 +277,8 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void buildHome() {
-        LinearLayout surface = ui.column();
-        content.addView(surface, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        LinearLayout top = ui.column();
-        ui.padding(top, 16, 1, 16, 0);
-        surface.addView(top, ui.params(Ui.FILL, Ui.WRAP));
-
+    private LinearLayout dateNavigation() {
         LinearLayout dateRow = ui.row();
-        top.addView(dateRow, ui.params(Ui.FILL, Ui.WRAP));
         dateRow.addView(dateArrow(Ui.LEFT, R.string.previous_day, () -> changeDate(selected.minusDays(1), false)), ui.params(37, 45));
         LinearLayout pick = ui.row();
         pick.setGravity(Gravity.CENTER);
@@ -299,6 +299,16 @@ public final class MainActivity extends Activity {
         today.setBackground(ui.ripple(ui.active, 8));
         clickable(today, null, () -> changeDate(LocalDate.now(), true));
         dateRow.addView(today, ui.params(Ui.WRAP, 44));
+        return dateRow;
+    }
+
+    private void buildHome() {
+        LinearLayout surface = ui.column();
+        content.addView(surface, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        LinearLayout top = ui.column();
+        ui.padding(top, 16, 1, 16, 0);
+        surface.addView(top, ui.params(Ui.FILL, Ui.WRAP));
+        top.addView(dateNavigation(), ui.params(Ui.FILL, Ui.WRAP));
 
         LinearLayout metadata = ui.row();
         top.addView(metadata, ui.params(Ui.FILL, 34));
@@ -381,7 +391,8 @@ public final class MainActivity extends Activity {
 
     private void buildGrid() {
         ScrollView scroll = gridScroll;
-        LinearLayout grid = ui.column();
+        TimelineGrid grid = new TimelineGrid();
+        timeline = grid;
         scroll.addView(grid, new ScrollView.LayoutParams(Ui.FILL, Ui.WRAP));
         SlotPlan plan = new SlotPlan(store);
         List<SlotPlan.Slot> day = plan.forDay(selected);
@@ -407,6 +418,8 @@ public final class MainActivity extends Activity {
             int columns = Math.min(6, hourSlots.size());
             for (int offset = 0; offset < hourSlots.size(); offset += columns) {
                 LinearLayout row = ui.row();
+                List<Cell> band = new ArrayList<>(columns);
+                grid.bands.add(band);
                 stack.addView(row, ui.params(Ui.FILL, 55));
                 for (int column = 0; column < columns; column++) {
                     int index = offset + column;
@@ -416,14 +429,16 @@ public final class MainActivity extends Activity {
                         row.addView(new View(this), p);
                     } else {
                         SlotPlan.Slot slot = hourSlots.get(index);
-                        Cell cell = new Cell(slot, hourRow, hourText, marks.getOrDefault(slot.end, Store.EMPTY), plan.local(slot.start).getMinute());
+                        Cell cell = new Cell(slot, hourRow, hourText, marks.getOrDefault(slot.end, Store.EMPTY));
                         row.addView(cell.view, p);
+                        band.add(cell);
                         cells.put(slot.end, cell);
                     }
                 }
             }
-            grid.addView(hourRow, ui.params(Ui.FILL, Ui.WRAP));
-            grid.addView(ui.rule());
+            LinearLayout.LayoutParams hourParams = ui.params(Ui.FILL, Ui.WRAP);
+            hourParams.bottomMargin = ui.dp(1);
+            grid.addView(hourRow, hourParams);
         }
         updateCells(now);
         Cell focus = cells.get(focusSlot);
@@ -444,22 +459,19 @@ public final class MainActivity extends Activity {
     private final class Cell {
         final SlotPlan.Slot slot;
         final FrameLayout view;
-        final TextView text;
         final View dot;
         final View hourRow;
         final TextView hourText;
+        final Rect bounds = new Rect();
         int mark;
 
-        Cell(SlotPlan.Slot slot, View hourRow, TextView hourText, int mark, int minute) {
+        Cell(SlotPlan.Slot slot, View hourRow, TextView hourText, int mark) {
             this.slot = slot;
             this.hourRow = hourRow;
             this.hourText = hourText;
             this.mark = mark;
             view = new FrameLayout(MainActivity.this);
-            text = ui.single(twoDigits(minute), 13, ui.muted, true);
-            text.setGravity(Gravity.CENTER);
-            text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            view.addView(text, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             dot = new View(MainActivity.this);
             dot.setBackground(ui.shape(ui.accent, 3));
             FrameLayout.LayoutParams pin = new FrameLayout.LayoutParams(ui.dp(4), ui.dp(4), Gravity.TOP | Gravity.END);
@@ -467,6 +479,81 @@ public final class MainActivity extends Activity {
             pin.setMarginEnd(ui.dp(6));
             view.addView(dot, pin);
             view.setOnClickListener(clicked -> cycleCell(this));
+        }
+    }
+
+    private final class TimelineGrid extends LinearLayout {
+        final List<List<Cell>> bands = new ArrayList<>();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path green = new Path();
+        private final RectF tile = new RectF();
+        private final float[] corners = new float[8];
+
+        TimelineGrid() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            for (List<Cell> band : bands) {
+                for (Cell cell : band) {
+                    cell.bounds.set(0, 0, cell.view.getWidth(), cell.view.getHeight());
+                    offsetDescendantRectToMyCoords(cell.view, cell.bounds);
+                }
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            paint.setColor(ui.line);
+            paint.setStrokeWidth(ui.dp(1));
+            for (int index = 0; index < getChildCount(); index++) {
+                float bottom = getChildAt(index).getBottom() + ui.dp(1) / 2f;
+                canvas.drawLine(0, bottom, getWidth(), bottom, paint);
+            }
+            green.rewind();
+            for (int row = 0; row < bands.size(); row++) {
+                List<Cell> band = bands.get(row);
+                for (int col = 0; col < band.size(); col++) {
+                    Cell cell = band.get(col);
+                    if (cell.mark == Store.GOOD) drawJoinedTile(cell, row, col);
+                }
+            }
+            paint.setColor(ui.good);
+            // A single fill keeps joins seamless while each child remains its own touch target.
+            canvas.drawPath(green, paint);
+            super.dispatchDraw(canvas);
+        }
+
+        private Rect markedAt(int row, int col) {
+            if (row < 0 || row >= bands.size()) return null;
+            List<Cell> band = bands.get(row);
+            if (col < 0 || col >= band.size() || band.get(col).mark != Store.GOOD) return null;
+            return band.get(col).bounds;
+        }
+
+        private Rect aboveOrBelow(int row, int col, Rect here) {
+            Rect other = markedAt(row, col);
+            return other != null && other.left == here.left && other.right == here.right ? other : null;
+        }
+
+        private void drawJoinedTile(Cell cell, int row, int col) {
+            Rect here = cell.bounds;
+            int visualStep = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+            Rect left = markedAt(row, col - visualStep);
+            Rect right = markedAt(row, col + visualStep);
+            Rect top = aboveOrBelow(row - 1, col, here);
+            Rect bottom = aboveOrBelow(row + 1, col, here);
+            tile.set(left == null ? here.left : (left.right + here.left) / 2f,
+                    top == null ? here.top : (top.bottom + here.top) / 2f,
+                    right == null ? here.right : (here.right + right.left) / 2f,
+                    bottom == null ? here.bottom : (here.bottom + bottom.top) / 2f);
+            float radius = ui.dp(8);
+            corners[0] = corners[1] = left == null && top == null ? radius : 0;
+            corners[2] = corners[3] = right == null && top == null ? radius : 0;
+            corners[4] = corners[5] = right == null && bottom == null ? radius : 0;
+            corners[6] = corners[7] = left == null && bottom == null ? radius : 0;
+            green.addRoundRect(tile, corners, Path.Direction.CW);
         }
     }
 
@@ -492,19 +579,18 @@ public final class MainActivity extends Activity {
             boolean awaiting = cell.slot.end == pending && cell.mark == Store.EMPTY;
             boolean highlight = current || awaiting;
             if (current) cell.hourText.setTextColor(ui.activeInk);
-            int fill = cell.mark == Store.GOOD ? ui.good : cell.mark == Store.BAD ? ui.bad : (completed || current) ? ui.empty : ui.future;
-            int tint = cell.mark == Store.GOOD ? ui.goodInk : cell.mark == Store.BAD ? ui.badInk : highlight ? ui.activeInk : completed ? ui.muted : ui.futureText;
+            int fill = cell.mark == Store.GOOD ? Color.TRANSPARENT : cell.mark == Store.BAD ? ui.bad : (completed || current) ? ui.empty : ui.future;
             int stroke = highlight ? ui.accent : Color.TRANSPARENT;
             cell.view.setBackground(completed ? ui.ripple(fill, 8, stroke) : ui.shape(fill, 8, stroke));
             cell.view.setClickable(completed);
             cell.view.setFocusable(completed);
             cell.view.setEnabled(completed);
-            cell.text.setTextColor(tint);
             cell.dot.setVisibility(highlight ? View.VISIBLE : View.INVISIBLE);
             int description = awaiting ? R.string.pending_slot : completed ? RATINGS[cell.mark] : current ? R.string.in_progress : R.string.future;
             cell.view.setContentDescription(getString(R.string.slot_description, SlotPlan.clock(cell.slot.start),
                     SlotPlan.clock(cell.slot.end), getString(description)));
         }
+        timeline.invalidate();
     }
 
     private int permissionLabel() {
@@ -541,7 +627,10 @@ public final class MainActivity extends Activity {
             }
             lastZone = zone;
             lastToday = today;
-            if (page == HOME) renderPage();
+            if (page == HOME || page == STATS) {
+                renderPage();
+                return;
+            }
         }
         if (page == HOME) {
             updateCells(System.currentTimeMillis());
@@ -558,12 +647,27 @@ public final class MainActivity extends Activity {
         LinearLayout column = ui.column();
         ui.padding(column, horizontalPadding, 8, horizontalPadding, 12);
         scroll.addView(column, new ScrollView.LayoutParams(Ui.FILL, Ui.WRAP));
-        if (page == STATS) statsScroll = scroll;
         return column;
     }
 
     private void buildStats() {
-        statsContent = addScrollContent(20);
+        LinearLayout surface = ui.column();
+        content.addView(surface, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        LinearLayout top = ui.column();
+        ui.padding(top, 16, 8, 16, 0);
+        TextView heading = ui.text(getString(R.string.stats), 25, ui.ink, true);
+        ui.padding(heading, 4, 0, 0, 5);
+        top.addView(heading, ui.params(Ui.FILL, Ui.WRAP));
+        top.addView(dateNavigation(), ui.params(Ui.FILL, Ui.WRAP));
+        top.addView(ui.rule());
+        surface.addView(top, ui.params(Ui.FILL, Ui.WRAP));
+
+        statsScroll = new ScrollView(this);
+        statsScroll.setFillViewport(true);
+        surface.addView(statsScroll, new LinearLayout.LayoutParams(Ui.FILL, 0, 1));
+        statsContent = ui.column();
+        ui.padding(statsContent, 20, 14, 20, 12);
+        statsScroll.addView(statsContent, new ScrollView.LayoutParams(Ui.FILL, Ui.WRAP));
         populateStats();
     }
 
@@ -571,8 +675,8 @@ public final class MainActivity extends Activity {
         int scroll = statsScroll.getScrollY();
         statsContent.removeAllViews();
         long now = System.currentTimeMillis();
-        LocalDate date = LocalDate.now();
-        List<SlotPlan.Slot> slots = new SlotPlan(store).forDay(date);
+        LocalDate today = LocalDate.now();
+        List<SlotPlan.Slot> slots = new SlotPlan(store).forDay(selected);
         int[] counts = new int[3];
         if (!slots.isEmpty()) {
             Map<Long, Integer> marks = Store.marks(this, slots.get(0).end, slots.get(slots.size() - 1).end);
@@ -584,17 +688,14 @@ public final class MainActivity extends Activity {
         int total = marked + counts[Store.EMPTY];
         int goodPercent = marked == 0 ? 0 : Math.round(100f * counts[Store.GOOD] / marked);
         int badPercent = marked == 0 ? 0 : 100 - goodPercent;
-        statsContent.addView(ui.text(getString(R.string.stats), 25, ui.ink, true), ui.params(Ui.FILL, Ui.WRAP));
-        TextView day = ui.text(getString(R.string.stats_date, formatDate(date), weekday(date)), 12, ui.muted, false);
-        ui.padding(day, 0, 6, 0, 22);
-        statsContent.addView(day, ui.params(Ui.FILL, Ui.WRAP));
-
         LinearLayout summary = ui.column();
         summary.setBackground(ui.shape(ui.future, 14, ui.line));
         ui.padding(summary, 16, 16, 16, 18);
         LinearLayout labels = ui.row();
         labels.addView(ui.single(getString(R.string.recorded), 12, ui.muted, false), ui.weight(Ui.WRAP, 1));
-        labels.addView(ui.single(getString(R.string.as_of, SlotPlan.clock(now)), 12, ui.muted, false), ui.params(Ui.WRAP, Ui.WRAP));
+        String range = selected.isBefore(today) ? getString(R.string.full_day)
+                : selected.isAfter(today) ? getString(R.string.future) : getString(R.string.as_of, SlotPlan.clock(now));
+        labels.addView(ui.single(range, 12, ui.muted, false), ui.params(Ui.WRAP, Ui.WRAP));
         summary.addView(labels, ui.params(Ui.FILL, Ui.WRAP));
         LinearLayout totals = ui.row();
         totals.setBaselineAligned(true);
