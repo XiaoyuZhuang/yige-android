@@ -1,0 +1,87 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yige-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Identify the release
+        id: version
+        shell: pwsh
+        run: |
+          $version = Get-Content -Raw -LiteralPath version.properties | ConvertFrom-StringData
+          if ($version.versionName -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid versionName in version.properties.' }
+          $tag = 'v' + $version.versionName
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne $tag) {
+              throw "Tag $env:GITHUB_REF_NAME does not match the configured version $tag."
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -ne 'refs/heads/main') {
+              throw 'Run the release workflow from main.'
+          }
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the release commit.' }
+          if ((git tag --list $tag) -eq $tag) {
+              $tagCommit = git rev-parse "$tag^{commit}"
+              if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $commit) {
+                  throw "Tag $tag already points to a different commit."
+              }
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "apk=build/yige-$($version.versionName).apk" >> $env:GITHUB_OUTPUT
+
+      - name: Compile and sign the APK
+        shell: pwsh
+        env:
+          YIGE_KEYSTORE_BASE64: ${{ secrets.YIGE_KEYSTORE_BASE64 }}
+          YIGE_KEYSTORE_PASSWORD: ${{ secrets.YIGE_KEYSTORE_PASSWORD }}
+          YIGE_APK: ${{ steps.version.outputs.apk }}
+        run: |
+          if (-not $env:YIGE_KEYSTORE_BASE64 -or -not $env:YIGE_KEYSTORE_PASSWORD) {
+              throw 'Set YIGE_KEYSTORE_BASE64 and YIGE_KEYSTORE_PASSWORD in repository Actions secrets.'
+          }
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT }
+          $key = Join-Path $env:RUNNER_TEMP 'yige-release-signing.p12'
+          try {
+              [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:YIGE_KEYSTORE_BASE64))
+              Remove-Item Env:YIGE_KEYSTORE_BASE64
+              ./build.ps1 -OutputApk $env:YIGE_APK -KeystorePath $key `
+                  -ExpectedSignerSha256 '6ac2ff78a145ece1b59d270eee6ab6e17546f20a943cba5bc937ed3d183de966'
+          } finally {
+              if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
+          }
+
+      - name: Publish the GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YIGE_TAG: ${{ steps.version.outputs.tag }}
+          YIGE_COMMIT: ${{ steps.version.outputs.commit }}
+          YIGE_APK: ${{ steps.version.outputs.apk }}
+        run: |
+          $arguments = @('release', 'create', $env:YIGE_TAG, $env:YIGE_APK,
+              '--repo', $env:GITHUB_REPOSITORY, '--target', $env:YIGE_COMMIT,
+              '--title', "一格 $env:YIGE_TAG", '--generate-notes', '--latest')
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $arguments += '--verify-tag' }
+          gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed.' }

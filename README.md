@@ -37,3 +37,22 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 APK 输出到 `build/`。脚本会在项目目录生成本地 `.local-signing.p12` 并用于后续构建。请在本机妥善保管该文件，覆盖安装已有版本时需要与原 APK 使用同一签名。
+
+## 自动发布
+
+发布前在 [仓库的 Actions Secrets](https://github.com/XiaoyuZhuang/yige-android/settings/secrets/actions) 添加两个 Repository secrets。
+
+| Secret | 内容 |
+| --- | --- |
+| `YIGE_KEYSTORE_BASE64` | 原发布签名 `.local-signing.p12` 的 Base64 文本 |
+| `YIGE_KEYSTORE_PASSWORD` | 该签名文件的密码 |
+
+在签名文件所在目录中，可以用 PowerShell 把 Base64 复制到剪贴板，再粘贴到对应的 Secret。
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath '.local-signing.p12').Path)) | Set-Clipboard
+```
+
+首次发布可以打开 [Release APK 工作流](https://github.com/XiaoyuZhuang/yige-android/actions/workflows/release.yml)，在 `main` 分支点 **Run workflow**。工作流读取 `version.properties`，用原签名编译 APK，并创建对应版本的 Release。以后更新 `versionName` 和递增的 `versionCode`，推送与新版一致的 `vX.Y.Z` 标签也会触发发布。
+
+工作流会校验 APK 的签名证书与上一版一致。签名文件和密码存放在 Secrets，发布使用该次运行自带的 `GITHUB_TOKEN`。

@@ -1,7 +1,9 @@
 param(
     [string] $OutputApk,
-    [string] $VersionName = '0.2.0',
-    [int] $VersionCode = 2
+    [string] $VersionName,
+    [int] $VersionCode,
+    [string] $KeystorePath,
+    [string] $ExpectedSignerSha256
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +18,23 @@ function Invoke-Checked {
 
 if (-not $env:ANDROID_HOME -or -not $env:JAVA_HOME) {
     throw 'Set ANDROID_HOME and JAVA_HOME before building.'
+}
+
+$version = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'version.properties') | ConvertFrom-StringData
+if (-not $PSBoundParameters.ContainsKey('VersionName')) { $VersionName = $version.versionName }
+if (-not $PSBoundParameters.ContainsKey('VersionCode')) { $VersionCode = [int] $version.versionCode }
+if ($VersionName -notmatch '^\d+\.\d+\.\d+$' -or $VersionCode -lt 1 -or $VersionCode -gt 2100000000) {
+    throw 'Expected a numeric x.y.z version name and a valid Android version code.'
+}
+
+$keystore = Join-Path $PSScriptRoot '.local-signing.p12'
+$storePassword = 'pass:android'
+if ($KeystorePath) {
+    if (-not $env:YIGE_KEYSTORE_PASSWORD) { throw 'Set YIGE_KEYSTORE_PASSWORD to unlock the signing keystore.' }
+    $keystore = (Resolve-Path -LiteralPath $KeystorePath).Path
+    $storePassword = 'env:YIGE_KEYSTORE_PASSWORD'
+} elseif ($env:GITHUB_ACTIONS -eq 'true') {
+    throw 'GitHub Actions builds require the release signing keystore.'
 }
 
 $platform = Join-Path $env:ANDROID_HOME 'platforms\android-35\android.jar'
@@ -59,15 +78,21 @@ try {
 }
 Invoke-Checked $zipalign @('-f', '4', $base, $aligned)
 
-$keystore = Join-Path $PSScriptRoot '.local-signing.p12'
 if (-not (Test-Path -LiteralPath $keystore)) {
     Invoke-Checked $keytool @('-genkeypair', '-storetype', 'PKCS12', '-keystore', $keystore, '-storepass', 'android',
         '-alias', 'yige-local', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Yige Local Build')
 }
 $signer = Join-Path $buildTools 'lib\apksigner.jar'
 Invoke-Checked $java @('-jar', $signer, 'sign', '--ks', $keystore, '--ks-key-alias', 'yige-local',
-    '--ks-pass', 'pass:android', '--out', $signed, $aligned)
-Invoke-Checked $java @('-jar', $signer, 'verify', '--verbose', $signed)
+    '--ks-pass', $storePassword, '--out', $signed, $aligned)
+$signature = Invoke-Checked $java @('-jar', $signer, 'verify', '--verbose', '--print-certs', $signed)
+if ($ExpectedSignerSha256) {
+    $expected = '^Signer #1 certificate SHA-256 digest: ' + [regex]::Escape($ExpectedSignerSha256) + '$'
+    if (-not ($signature -match $expected)) {
+        throw 'The APK signing certificate differs from the official release certificate.'
+    }
+}
+$signature | Write-Output
 Invoke-Checked $zipalign @('-c', '4', $signed)
 
 if (-not $OutputApk) { $OutputApk = Join-Path $PSScriptRoot "build\yige-$VersionName.apk" }
