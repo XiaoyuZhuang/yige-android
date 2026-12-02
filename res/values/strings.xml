@@ -66,6 +66,15 @@
     <string name="countdown_accessibility">%1$s, time remaining %2$s</string>
     <string name="updates">Updates</string>
     <string name="check_updates">Check for updates</string>
+    <string name="checking_updates">Checking…</string>
+    <string name="update_current">Up to date</string>
+    <string name="update_newer">Found %1$s</string>
+    <string name="update_timed_out">Timed out</string>
+    <string name="update_failed">Check failed</string>
+    <string name="update_timeout_message">The connection to GitHub timed out.</string>
+    <string name="update_network_error">Could not connect to the GitHub release API.</string>
+    <string name="update_http_error">GitHub returned HTTP %1$d. The update check failed.</string>
+    <string name="update_invalid_version">Could not read the version information.</string>
     <string name="auto_updates">Automatic checks</string>
     <string name="update_off">Off</string>
     <string name="update_daily">Daily</string>

@@ -80,9 +80,14 @@ public final class MainActivity extends Activity {
     private TextView statusText;
     private TextView statusCountdown;
     private long countdownAt;
+    private TextView updateCheckDetail;
+    private String updateCheckLabel = "";
     private final Map<Long, Cell> cells = new LinkedHashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final UpdateCheck.Listener releaseResult = this::showUpdateResult;
+    private final UpdateCheck.Listener releaseResult = new UpdateCheck.Listener() {
+        @Override public void checking() { setUpdateCheckLabel(getString(R.string.checking_updates)); }
+        @Override public void show(UpdateCheck.Result result) { showUpdateResult(result); }
+    };
     private final Runnable refresh = this::refreshLive;
     private final Runnable countdownTick = this::refreshCountdown;
     private final Runnable minuteTick = new Runnable() {
@@ -244,6 +249,7 @@ public final class MainActivity extends Activity {
         timeline = null;
         statsScroll = null;
         statsContent = null;
+        updateCheckDetail = null;
         cells.clear();
         if (page == HOME) buildHome();
         else if (page == STATS) buildStats();
@@ -844,7 +850,8 @@ public final class MainActivity extends Activity {
                 () -> chooseAppearance(R.string.language, Store.LANGUAGE, languageIds, languages));
         list.addView(ui.space(16));
         settingsHeading(list, R.string.updates);
-        valueRow(list, R.string.check_updates, "", () -> UpdateCheck.check(this, true));
+        updateCheckDetail = valueRow(list, R.string.check_updates, updateCheckLabel, () -> UpdateCheck.check(this, true));
+        updateCheckDetail.setMaxWidth(ui.dp(134));
         int days = store.prefs.getInt(Store.UPDATE_DAYS, 1);
         String[] intervals = {getString(R.string.update_off), getString(R.string.update_daily), getString(R.string.update_every_two_days)};
         valueRow(list, R.string.auto_updates, intervals[days], () -> chooseUpdateFrequency(intervals));
@@ -881,9 +888,25 @@ public final class MainActivity extends Activity {
 
     private void showUpdateResult(UpdateCheck.Result result) {
         if (!result.manual && store.prefs.getInt(Store.UPDATE_DAYS, 1) == 0) return;
-        if (result.tag == null) {
-            Toast.makeText(this, R.string.up_to_date, Toast.LENGTH_SHORT).show();
-            return;
+        switch (result.status) {
+            case CURRENT:
+                showManualUpdateStatus(R.string.update_current, getString(R.string.up_to_date));
+                return;
+            case TIMEOUT:
+                showManualUpdateStatus(R.string.update_timed_out, getString(R.string.update_timeout_message));
+                return;
+            case NETWORK_ERROR:
+                showManualUpdateStatus(R.string.update_failed, getString(R.string.update_network_error));
+                return;
+            case HTTP_ERROR:
+                showManualUpdateStatus(R.string.update_failed, getString(R.string.update_http_error, result.httpStatus));
+                return;
+            case INVALID_VERSION:
+                showManualUpdateStatus(R.string.update_failed, getString(R.string.update_invalid_version));
+                return;
+            case NEWER:
+                if (result.manual) setUpdateCheckLabel(getString(R.string.update_newer, result.tag));
+                break;
         }
         new AlertDialog.Builder(this).setTitle(R.string.update_available)
                 .setMessage(getString(R.string.update_message, result.tag))
@@ -896,6 +919,18 @@ public final class MainActivity extends Activity {
                         Toast.makeText(this, R.string.no_browser, Toast.LENGTH_SHORT).show();
                     }
                 }).show();
+    }
+
+    private void showManualUpdateStatus(int label, String message) {
+        setUpdateCheckLabel(getString(label));
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private void setUpdateCheckLabel(String label) {
+        updateCheckLabel = label;
+        if (updateCheckDetail == null) return;
+        updateCheckDetail.setText(label);
+        ((View) updateCheckDetail.getParent()).setContentDescription(getString(R.string.check_updates) + " · " + label);
     }
 
     private void settingsHeading(LinearLayout list, int label) {
@@ -933,7 +968,7 @@ public final class MainActivity extends Activity {
         row.setBackground(ui.ripple(Color.TRANSPARENT, 5));
     }
 
-    private void valueRow(LinearLayout list, int label, String value, Runnable click) {
+    private TextView valueRow(LinearLayout list, int label, String value, Runnable click) {
         LinearLayout row = settingRow(list, label);
         TextView detail = ui.single(value, 13, ui.muted, false);
         LinearLayout.LayoutParams params = ui.params(Ui.WRAP, Ui.WRAP);
@@ -942,6 +977,7 @@ public final class MainActivity extends Activity {
         row.addView(ui.icon(Ui.RIGHT, ui.muted, 13), ui.params(20, 20));
         clickable(row, value.isEmpty() ? getString(label) : getString(label) + " · " + value, click);
         row.setBackground(ui.ripple(Color.TRANSPARENT, 5));
+        return detail;
     }
 
     private void choosePeriod() {

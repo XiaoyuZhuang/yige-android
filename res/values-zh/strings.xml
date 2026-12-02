@@ -66,6 +66,15 @@
     <string name="countdown_accessibility">%1$s，还剩 %2$s</string>
     <string name="updates">更新</string>
     <string name="check_updates">检查更新</string>
+    <string name="checking_updates">检查中…</string>
+    <string name="update_current">已是最新版</string>
+    <string name="update_newer">发现 %1$s</string>
+    <string name="update_timed_out">检查超时</string>
+    <string name="update_failed">检查失败</string>
+    <string name="update_timeout_message">连接 GitHub 超时。</string>
+    <string name="update_network_error">暂时无法连接 GitHub 的版本接口。</string>
+    <string name="update_http_error">GitHub 返回 HTTP %1$d，检查更新失败。</string>
+    <string name="update_invalid_version">无法读取版本信息。</string>
     <string name="auto_updates">自动检查</string>
     <string name="update_off">关闭</string>
     <string name="update_daily">每天</string>
