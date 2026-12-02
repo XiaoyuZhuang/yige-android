@@ -19,12 +19,13 @@ import android.widget.TextView;
 final class Ui {
     static final int FILL = -1;
     static final int WRAP = -2;
-    static final int LEFT = 1, RIGHT = 2, DOWN = 3, BELL = 4, HOME = 5, STATS = 6, SETTINGS = 7;
+    static final int LEFT = 1, RIGHT = 2, DOWN = 3, CLOCK = 4, HOME = 5, STATS = 6, SETTINGS = 7;
 
     final Context context;
     final boolean dark;
     final int paper, ink, muted, line, tray, empty, future;
     final int good, goodSolid, bad, badSolid, active, activeInk, accent;
+    final int homePaper, homePanel, homeFuture, homeRail;
 
     Ui(Context context, boolean dark) {
         this.context = context;
@@ -34,15 +35,19 @@ final class Ui {
         muted = color("#59645B", "#B2BDB0");
         line = color("#E1E5DC", "#373F37");
         tray = color("#EEF0E9", "#2B342D");
-        empty = color("#F1F2ED", "#2C332E");
+        empty = color("#E7EEE5", "#28362D");
         future = color("#F6F7F2", "#262C26");
-        good = color("#DCEBDD", "#2B4937");
+        good = color("#A9CFB3", "#416E55");
         goodSolid = color("#527F62", "#83B391");
-        bad = color("#F2E2DF", "#523733");
+        bad = color("#EAD5CD", "#533C38");
         badSolid = color("#BE7468", "#D48C80");
         active = color("#E7EEE5", "#304438");
         activeInk = color("#315E46", "#C6E7CE");
         accent = color("#547964", "#9BC6A6");
+        homePaper = color("#F5F8F3", "#19221D");
+        homePanel = color("#DFEDE1", "#25382D");
+        homeFuture = color("#EDF3EB", "#212B25");
+        homeRail = color("#D3E1D4", "#33443A");
     }
 
     private int color(String light, String night) { return Color.parseColor(dark ? night : light); }
@@ -152,7 +157,10 @@ final class Ui {
                 case LEFT: lines(canvas, 14.5f, 5, 7.5f, 12, 14.5f, 19); break;
                 case RIGHT: lines(canvas, 9.5f, 5, 16.5f, 12, 9.5f, 19); break;
                 case DOWN: lines(canvas, 5, 9, 12, 16, 19, 9); break;
-                case BELL: drawBell(canvas); break;
+                case CLOCK:
+                    canvas.drawCircle(12, 12, 8.3f, paint);
+                    lines(canvas, 12, 7.6f, 12, 12, 15.6f, 12);
+                    break;
                 case HOME:
                     canvas.drawRoundRect(3.5f, 3.5f, 10, 10, 1.3f, 1.3f, paint);
                     canvas.drawRoundRect(14, 3.5f, 20.5f, 10, 1.3f, 1.3f, paint);
@@ -179,18 +187,6 @@ final class Ui {
             path.moveTo(ax, ay);
             path.lineTo(bx, by);
             path.lineTo(cx, cy);
-            canvas.drawPath(path, paint);
-        }
-
-        private void drawBell(Canvas canvas) {
-            path.reset();
-            path.moveTo(5, 16.5f);
-            path.cubicTo(6.3f, 15, 7, 13, 7, 10.4f);
-            path.cubicTo(7, 4, 17, 4, 17, 10.4f);
-            path.cubicTo(17, 13, 17.7f, 15, 19, 16.5f);
-            path.close();
-            path.moveTo(9.5f, 20);
-            path.quadTo(12, 23, 14.5f, 20);
             canvas.drawPath(path, paint);
         }
 

@@ -17,7 +17,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -55,6 +54,7 @@ import java.util.Map;
 public final class MainActivity extends Activity {
     private static final int HOME = 0, STATS = 1, SETTINGS_PAGE = 2;
     private static final int NOTIFICATIONS_REQUEST = 1;
+    private static final int TIMELINE_BAND_DP = 44;
     private static final int[] PAGE_NAMES = {R.string.home, R.string.stats, R.string.settings};
     private static final int[] PAGE_ICONS = {Ui.HOME, Ui.STATS, Ui.SETTINGS};
     private static final int[] RATINGS = {R.string.empty, R.string.good, R.string.bad};
@@ -78,10 +78,13 @@ public final class MainActivity extends Activity {
     private LinearLayout statsContent;
     private LinearLayout statusButton;
     private TextView statusText;
+    private TextView statusCountdown;
+    private long countdownAt;
     private final Map<Long, Cell> cells = new LinkedHashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final UpdateCheck.Listener releaseResult = this::showUpdateResult;
     private final Runnable refresh = this::refreshLive;
+    private final Runnable countdownTick = this::refreshCountdown;
     private final Runnable minuteTick = new Runnable() {
         @Override public void run() {
             refreshLive();
@@ -159,6 +162,7 @@ public final class MainActivity extends Activity {
         visible = false;
         handler.removeCallbacks(minuteTick);
         handler.removeCallbacks(refresh);
+        handler.removeCallbacks(countdownTick);
         store.prefs.unregisterOnSharedPreferenceChangeListener(alarmChanged);
         UpdateCheck.detach(releaseResult);
         super.onPause();
@@ -233,6 +237,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderPage() {
+        handler.removeCallbacks(countdownTick);
+        root.setBackgroundColor(page == HOME ? ui.homePaper : ui.paper);
         content.removeAllViews();
         gridScroll = null;
         timeline = null;
@@ -296,7 +302,7 @@ public final class MainActivity extends Activity {
         TextView today = ui.single(getString(R.string.today_button), 11, ui.activeInk, true);
         today.setGravity(Gravity.CENTER);
         ui.padding(today, 9, 0, 9, 0);
-        today.setBackground(ui.ripple(ui.active, 8));
+        today.setBackground(ui.ripple(page == HOME ? ui.homePanel : ui.active, 9));
         clickable(today, null, () -> changeDate(LocalDate.now(), true));
         dateRow.addView(today, ui.params(Ui.WRAP, 44));
         return dateRow;
@@ -310,24 +316,31 @@ public final class MainActivity extends Activity {
         surface.addView(top, ui.params(Ui.FILL, Ui.WRAP));
         top.addView(dateNavigation(), ui.params(Ui.FILL, Ui.WRAP));
 
-        LinearLayout metadata = ui.row();
-        top.addView(metadata, ui.params(Ui.FILL, 34));
+        statusButton = ui.row();
+        ui.padding(statusButton, 12, 4, 12, 4);
+        statusButton.setMinimumHeight(ui.dp(46));
+        statusButton.setBackground(ui.ripple(ui.homePanel, 13));
+        statusButton.addView(ui.icon(Ui.CLOCK, ui.activeInk, 16), ui.params(18, 18));
+        statusText = ui.single("", 12, ui.muted, false);
+        statusText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams statusLabel = ui.weight(Ui.WRAP, 1);
+        statusLabel.setMarginStart(ui.dp(8));
+        statusLabel.setMarginEnd(ui.dp(6));
+        statusButton.addView(statusText, statusLabel);
+        statusCountdown = ui.single("", 23, ui.activeInk, true);
+        statusCountdown.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        statusCountdown.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        statusButton.addView(statusCountdown, ui.params(Ui.WRAP, Ui.WRAP));
+        clickable(statusButton, null, this::handleStatus);
+        LinearLayout.LayoutParams panel = ui.params(Ui.FILL, Ui.WRAP);
+        panel.topMargin = ui.dp(7);
+        top.addView(statusButton, panel);
+
         LinearLayout legend = ui.row();
         addLegendItem(legend, R.string.good, ui.goodSolid, false);
         addLegendItem(legend, R.string.bad, ui.badSolid, false);
-        addLegendItem(legend, R.string.empty, ui.tray, true);
-        metadata.addView(legend, ui.params(Ui.WRAP, Ui.WRAP));
-        metadata.addView(new View(this), ui.weight(1, 1));
-        statusButton = ui.row();
-        statusButton.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        statusButton.setBackground(ui.ripple(Color.TRANSPARENT, 5));
-        statusButton.addView(ui.icon(Ui.BELL, ui.muted, 13), ui.params(17, 17));
-        statusText = ui.single("", 11, ui.muted, false);
-        statusText.setMaxWidth(ui.dp(167));
-        statusButton.addView(statusText, ui.params(Ui.WRAP, Ui.WRAP));
-        clickable(statusButton, null, this::handleStatus);
-        metadata.addView(statusButton, ui.params(Ui.WRAP, 34));
-        top.addView(ui.rule());
+        addLegendItem(legend, R.string.empty, ui.empty, true);
+        top.addView(legend, ui.params(Ui.WRAP, 29));
 
         gridScroll = new ScrollView(this);
         gridScroll.setClipToPadding(false);
@@ -410,7 +423,7 @@ public final class MainActivity extends Activity {
             LinearLayout hourRow = ui.row();
             hourRow.setGravity(Gravity.TOP);
             TextView hourText = ui.single(twoDigits(hour), 14, ui.muted, true);
-            hourRow.addView(hourText, ui.params(38, 55));
+            hourRow.addView(hourText, ui.params(45, TIMELINE_BAND_DP));
             hourRows.putIfAbsent(hour, hourRow);
             LinearLayout stack = ui.column();
             hourRow.addView(stack, ui.weight(Ui.WRAP, 1));
@@ -420,10 +433,10 @@ public final class MainActivity extends Activity {
                 LinearLayout row = ui.row();
                 List<Cell> band = new ArrayList<>(columns);
                 grid.bands.add(band);
-                stack.addView(row, ui.params(Ui.FILL, 55));
+                stack.addView(row, ui.params(Ui.FILL, TIMELINE_BAND_DP));
                 for (int column = 0; column < columns; column++) {
                     int index = offset + column;
-                    LinearLayout.LayoutParams p = ui.weight(43, 1);
+                    LinearLayout.LayoutParams p = ui.weight(36, 1);
                     if (column > 0) p.setMarginStart(ui.dp(6));
                     if (index >= hourSlots.size()) {
                         row.addView(new View(this), p);
@@ -436,9 +449,7 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            LinearLayout.LayoutParams hourParams = ui.params(Ui.FILL, Ui.WRAP);
-            hourParams.bottomMargin = ui.dp(1);
-            grid.addView(hourRow, hourParams);
+            grid.addView(hourRow, ui.params(Ui.FILL, Ui.WRAP));
         }
         updateCells(now);
         Cell focus = cells.get(focusSlot);
@@ -486,8 +497,7 @@ public final class MainActivity extends Activity {
         final List<List<Cell>> bands = new ArrayList<>();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path green = new Path();
-        private final RectF tile = new RectF();
-        private final float[] corners = new float[8];
+        private View currentHour;
 
         TimelineGrid() {
             super(MainActivity.this);
@@ -502,27 +512,61 @@ public final class MainActivity extends Activity {
                     offsetDescendantRectToMyCoords(cell.view, cell.bounds);
                 }
             }
+            rebuildGreen();
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
-            paint.setColor(ui.line);
+            drawRail(canvas);
+            paint.setColor(ui.good);
+            canvas.drawPath(green, paint);
+            super.dispatchDraw(canvas);
+        }
+
+        void setCurrentHour(View hour) {
+            if (currentHour == hour) return;
+            currentHour = hour;
+            invalidate();
+        }
+
+        private void drawRail(Canvas canvas) {
+            if (getChildCount() == 0) return;
+            float x = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? getWidth() - ui.dp(30) : ui.dp(30);
+            float offset = ui.dp(TIMELINE_BAND_DP) / 2f;
+            paint.setColor(ui.homeRail);
             paint.setStrokeWidth(ui.dp(1));
-            for (int index = 0; index < getChildCount(); index++) {
-                float bottom = getChildAt(index).getBottom() + ui.dp(1) / 2f;
-                canvas.drawLine(0, bottom, getWidth(), bottom, paint);
+            canvas.drawLine(x, getChildAt(0).getTop() + offset, x, getChildAt(getChildCount() - 1).getTop() + offset, paint);
+            if (currentHour != null) {
+                float y = currentHour.getTop() + offset;
+                paint.setColor(ui.homePanel);
+                canvas.drawCircle(x, y, ui.dp(7), paint);
+                paint.setColor(ui.activeInk);
+                canvas.drawCircle(x, y, ui.dp(3.5f), paint);
             }
-            green.rewind();
+        }
+
+        void rebuildGreen() {
+            List<Rect> connected = new ArrayList<>();
             for (int row = 0; row < bands.size(); row++) {
                 List<Cell> band = bands.get(row);
                 for (int col = 0; col < band.size(); col++) {
                     Cell cell = band.get(col);
-                    if (cell.mark == Store.GOOD) drawJoinedTile(cell, row, col);
+                    if (cell.mark != Store.GOOD || cell.bounds.isEmpty()) continue;
+                    Rect here = cell.bounds;
+                    connected.add(here);
+                    Rect next = markedAt(row, col + 1);
+                    Rect below = alignedBelow(row + 1, col, here);
+                    if (below != null) connected.add(new Rect(here.left, here.bottom, here.right, below.top));
+                    if (next == null) continue;
+                    int gapLeft = Math.min(here.right, next.right);
+                    int gapRight = Math.max(here.left, next.left);
+                    connected.add(new Rect(gapLeft, here.top, gapRight, here.bottom));
+                    if (below != null && alignedBelow(row + 1, col + 1, next) != null) {
+                        connected.add(new Rect(gapLeft, here.bottom, gapRight, below.top));
+                    }
                 }
             }
-            paint.setColor(ui.good);
-            // A single fill keeps joins seamless while each child remains its own touch target.
-            canvas.drawPath(green, paint);
-            super.dispatchDraw(canvas);
+            RoundedOutline.trace(green, connected, ui.dp(9), ui.dp(15));
+            invalidate();
         }
 
         private Rect markedAt(int row, int col) {
@@ -532,34 +576,17 @@ public final class MainActivity extends Activity {
             return band.get(col).bounds;
         }
 
-        private Rect aboveOrBelow(int row, int col, Rect here) {
+        private Rect alignedBelow(int row, int col, Rect here) {
             Rect other = markedAt(row, col);
             return other != null && other.left == here.left && other.right == here.right ? other : null;
-        }
-
-        private void drawJoinedTile(Cell cell, int row, int col) {
-            Rect here = cell.bounds;
-            int visualStep = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
-            Rect left = markedAt(row, col - visualStep);
-            Rect right = markedAt(row, col + visualStep);
-            Rect top = aboveOrBelow(row - 1, col, here);
-            Rect bottom = aboveOrBelow(row + 1, col, here);
-            tile.set(left == null ? here.left : (left.right + here.left) / 2f,
-                    top == null ? here.top : (top.bottom + here.top) / 2f,
-                    right == null ? here.right : (here.right + right.left) / 2f,
-                    bottom == null ? here.bottom : (here.bottom + bottom.top) / 2f);
-            float radius = ui.dp(8);
-            corners[0] = corners[1] = left == null && top == null ? radius : 0;
-            corners[2] = corners[3] = right == null && top == null ? radius : 0;
-            corners[4] = corners[5] = right == null && bottom == null ? radius : 0;
-            corners[6] = corners[7] = left == null && bottom == null ? radius : 0;
-            green.addRoundRect(tile, corners, Path.Direction.CW);
         }
     }
 
     private void cycleCell(Cell cell) {
         if (System.currentTimeMillis() < cell.slot.end) return;
+        boolean wasGreen = cell.mark == Store.GOOD;
         cell.mark = Store.cycle(this, cell.slot.end);
+        if (wasGreen || cell.mark == Store.GOOD) timeline.rebuildGreen();
         int pattern = cell.mark == Store.GOOD ? Haptics.GOOD : cell.mark == Store.BAD ? Haptics.BAD : Haptics.CLEAR;
         Haptics.play(this, store, cell.view, pattern);
         if (cell.mark != Store.EMPTY) Reminder.marked(this, cell.slot.end);
@@ -569,6 +596,7 @@ public final class MainActivity extends Activity {
     private void updateCells(long now) {
         long pending = store.pending();
         TextView lastHour = null;
+        View currentHour = null;
         for (Cell cell : cells.values()) {
             if (cell.hourText != lastHour) {
                 lastHour = cell.hourText;
@@ -578,10 +606,13 @@ public final class MainActivity extends Activity {
             boolean current = cell.slot.start <= now && !completed;
             boolean awaiting = cell.slot.end == pending && cell.mark == Store.EMPTY;
             boolean highlight = current || awaiting;
-            if (current) cell.hourText.setTextColor(ui.activeInk);
-            int fill = cell.mark == Store.GOOD ? Color.TRANSPARENT : cell.mark == Store.BAD ? ui.bad : (completed || current) ? ui.empty : ui.future;
+            if (current) {
+                cell.hourText.setTextColor(ui.activeInk);
+                currentHour = cell.hourRow;
+            }
+            int fill = cell.mark == Store.GOOD ? Color.TRANSPARENT : cell.mark == Store.BAD ? ui.bad : (completed || current) ? ui.empty : ui.homeFuture;
             int stroke = highlight ? ui.accent : Color.TRANSPARENT;
-            cell.view.setBackground(completed ? ui.ripple(fill, 8, stroke) : ui.shape(fill, 8, stroke));
+            cell.view.setBackground(completed ? ui.ripple(fill, 9, stroke) : ui.shape(fill, 9, stroke));
             cell.view.setClickable(completed);
             cell.view.setFocusable(completed);
             cell.view.setEnabled(completed);
@@ -590,7 +621,7 @@ public final class MainActivity extends Activity {
             cell.view.setContentDescription(getString(R.string.slot_description, SlotPlan.clock(cell.slot.start),
                     SlotPlan.clock(cell.slot.end), getString(description)));
         }
-        timeline.invalidate();
+        timeline.setCurrentHour(currentHour);
     }
 
     private int permissionLabel() {
@@ -609,7 +640,26 @@ public final class MainActivity extends Activity {
         else statusText.setText(getString(store.alarmKind() == Reminder.RETRY ? R.string.next_retry : R.string.next_reminder,
                 SlotPlan.displayTime(this, alarm, System.currentTimeMillis())));
         statusText.setTextColor(store.enabled() && missing != 0 ? ui.activeInk : ui.muted);
-        statusButton.setContentDescription(statusText.getText());
+        countdownAt = store.enabled() && missing == 0 ? alarm : 0;
+        refreshCountdown();
+    }
+
+    private void refreshCountdown() {
+        handler.removeCallbacks(countdownTick);
+        if (page != HOME) return;
+        if (countdownAt <= 0) {
+            statusCountdown.setVisibility(View.GONE);
+            statusButton.setContentDescription(statusText.getText());
+            return;
+        }
+        long remaining = Math.max(0, countdownAt - System.currentTimeMillis());
+        long seconds = (remaining + 999) / 1000;
+        String display = seconds < 3600 ? String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+                : String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        statusCountdown.setVisibility(View.VISIBLE);
+        statusCountdown.setText(display);
+        statusButton.setContentDescription(getString(R.string.countdown_accessibility, statusText.getText(), display));
+        if (visible && remaining > 0) handler.postDelayed(countdownTick, (remaining - 1) % 1000 + 1);
     }
 
     private void handleStatus() {

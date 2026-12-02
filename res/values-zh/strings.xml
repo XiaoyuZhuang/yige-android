@@ -63,6 +63,7 @@
     <string name="countdown_regular_body">点击打开时间格</string>
     <string name="countdown_retry_body">等待你标记这一格</string>
     <string name="countdown_preparing">正在安排提醒</string>
+    <string name="countdown_accessibility">%1$s，还剩 %2$s</string>
     <string name="updates">更新</string>
     <string name="check_updates">检查更新</string>
     <string name="auto_updates">自动检查</string>

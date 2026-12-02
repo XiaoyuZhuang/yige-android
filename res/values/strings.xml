@@ -63,6 +63,7 @@
     <string name="countdown_regular_body">Tap to open your timeline</string>
     <string name="countdown_retry_body">Waiting for your mark</string>
     <string name="countdown_preparing">Preparing reminders</string>
+    <string name="countdown_accessibility">%1$s, time remaining %2$s</string>
     <string name="updates">Updates</string>
     <string name="check_updates">Check for updates</string>
     <string name="auto_updates">Automatic checks</string>
